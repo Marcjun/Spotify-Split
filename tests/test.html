@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spotify Split Unit Tests</title>
+</head>
+<body>
+  <pre id="output">Running...</pre>
+  <script src="../core.js"></script>
+  <script>
+    (function () {
+      const Core = window.SpotifySplitCore;
+      const lines = [];
+      let passed = 0;
+      let failed = 0;
+
+      function assertEq(actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error((msg || 'Assertion failed') + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+        }
+      }
+
+      function assertThrows(fn, substr) {
+        let threw = false;
+        try {
+          fn();
+        } catch (err) {
+          threw = true;
+          if (substr && !String(err.message).includes(substr)) {
+            throw new Error('Expected error containing "' + substr + '", got "' + err.message + '"');
+          }
+        }
+        if (!threw) throw new Error('Expected function to throw');
+      }
+
+      function test(name, fn) {
+        try {
+          fn();
+          passed++;
+          lines.push('PASS: ' + name);
+        } catch (err) {
+          failed++;
+          lines.push('FAIL: ' + name + ' -> ' + err.message);
+        }
+      }
+
+      test('splits monthly charge by 5 and builds exact accreditation message', function () {
+        const state = Core.createInitialState(['xx', 'yy', 'zz', 'ww'], 5);
+        Core.addMonth(state, { monthKey: '2026-09', total: 11000, source: 'gmail' });
+        assertEq(state.months[0].share, 2200);
+        Core.recordAmountPayment(state, 'xx', 500);
+        Core.recordMonthsPayment(state, 'ww', ['2026-09']);
+        assertEq(
+          Core.buildAccreditationMessage(state, '2026-09'),
+          'Acreditó septiembre - 11000$. Deben:\nxx - 1700\nyy - 2200\nzz - 2200'
+        );
+      });
+
+      test('formats multi-month payment messages in Spanish', function () {
+        const state = Core.createInitialState(['Juan', 'Ana', 'Luis', 'Sofi'], 5);
+        Core.addMonth(state, { monthKey: '2026-03', total: 10000 });
+        Core.addMonth(state, { monthKey: '2026-04', total: 10000 });
+        Core.addMonth(state, { monthKey: '2026-05', total: 11000 });
+        assertEq(Core.recordMonthsPayment(state, 'Juan', ['2026-05', '2026-03', '2026-04']).message, 'Juan pagó marzo, abril y mayo');
+        assertEq(Core.recordMonthsPayment(state, 'Ana', ['2026-03', '2026-04']).message, 'Ana pagó marzo y abril');
+        assertEq(Core.recordMonthsPayment(state, 'Luis', ['2026-03']).message, 'Luis pagó marzo');
+      });
+
+      test('blocks advance payments above current owed balance', function () {
+        const state = Core.createInitialState(['Juan', 'Ana', 'Luis', 'Sofi'], 5);
+        Core.addMonth(state, { monthKey: '2026-09', total: 11000 });
+        assertEq(Core.previewAmountPayment(state, 'Juan', 2201).valid, false);
+        assertThrows(function () { Core.recordAmountPayment(state, 'Juan', 5000); }, 'Advance payments are disabled');
+        Core.recordAmountPayment(state, 'Juan', 2200);
+        assertEq(Core.getMemberOwed(state, 'Juan'), 0);
+        assertThrows(function () { Core.recordAmountPayment(state, 'Juan', 100); }, 'no pending balance');
+      });
+
+      test('allocates partial payments FIFO and reports remaining debt', function () {
+        const state = Core.createInitialState(['Juan', 'Ana', 'Luis', 'Sofi'], 5);
+        Core.addMonth(state, { monthKey: '2026-03', total: 10000 });
+        Core.addMonth(state, { monthKey: '2026-04', total: 11000 });
+        const p1 = Core.recordAmountPayment(state, 'Juan', 2500);
+        assertEq(p1.message, 'Juan pagó marzo y abonó $500 de abril (debe $1700)');
+        assertEq(Core.getMemberOwed(state, 'Juan'), 1700);
+        const p2 = Core.recordAmountPayment(state, 'Juan', 1700);
+        assertEq(p2.message, 'Juan pagó abril');
+        assertEq(Core.getMemberOwed(state, 'Juan'), 0);
+      });
+
+      test('toggleMonthCell marks paid and reverts to unpaid', function () {
+        const state = Core.createInitialState(['Juan', 'Ana', 'Luis', 'Sofi'], 5);
+        Core.addMonth(state, { monthKey: '2026-08', total: 10000 });
+        const r1 = Core.toggleMonthCell(state, 'Juan', '2026-08');
+        assertEq(r1.action, 'paid');
+        assertEq(r1.payment.message, 'Juan pagó agosto');
+        const r2 = Core.toggleMonthCell(state, 'Juan', '2026-08');
+        assertEq(r2.action, 'unpaid');
+        assertEq(Core.getMemberOwed(state, 'Juan'), 2000);
+      });
+
+      test('extractSpotifyAmountFromEmail parses Mercado Pago ARS formats', function () {
+        assertEq(Core.extractSpotifyAmountFromEmail('Pagaste $ 11.000 en Spotify', 'Aprobado'), 11000);
+        assertEq(Core.extractSpotifyAmountFromEmail('Tu pago en Spotify', 'Total: ARS 12.450,00'), 12450);
+        assertEq(Core.extractSpotifyAmountFromEmail('Débito Spotify', 'Se debitó $9.850,40'), 9850);
+        assertEq(Core.extractSpotifyAmountFromEmail('Pagaste $ 11.000 en Spotify', 'Pago rechazado'), null);
+        assertEq(Core.extractSpotifyAmountFromEmail('Pagaste $ 15.000 en Rappi', 'Gracias'), null);
+      });
+
+      test('renaming a friend preserves existing ledger balances', function () {
+        const state = Core.createInitialState(['Amigo 1', 'Amigo 2', 'Amigo 3', 'Amigo 4'], 5);
+        Core.addMonth(state, { monthKey: '2026-09', total: 10000 });
+        Core.updateSettings(state, {
+          members: ['Santi', 'Amigo 2', 'Amigo 3', 'Amigo 4'],
+          renameMap: { 'Amigo 1': 'Santi' }
+        });
+        assertEq(Core.getMemberOwed(state, 'Santi'), 2000);
+      });
+
+      test('shows Todos al día when nobody owes anything', function () {
+        const state = Core.createInitialState(['Juan', 'Ana', 'Luis', 'Sofi'], 5);
+        Core.addMonth(state, { monthKey: '2026-09', total: 10000 });
+        ['Juan', 'Ana', 'Luis', 'Sofi'].forEach(function (m) {
+          Core.recordMonthsPayment(state, m, ['2026-09']);
+        });
+        assertEq(Core.buildAccreditationMessage(state, '2026-09'), 'Acreditó septiembre - 10000$. Todos al día.');
+      });
+
+      lines.push('');
+      lines.push('SUMMARY: ' + passed + ' passed, ' + failed + ' failed');
+      document.getElementById('output').textContent = lines.join('\n');
+    })();
+  </script>
+</body>
+</html>

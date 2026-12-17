@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Spotify Split</title>
+
+  <!-- iOS PWA Meta Tags -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Spotify Split" />
+  <meta name="theme-color" content="#0b0f0d" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Spotify Split</h1>
+      </div>
+      <div class="topbar-actions">
+        <span id="modeBadge" class="badge">Local</span>
+        <button id="syncBtn" class="btn btn-secondary btn-sm" type="button" title="Refresh from Google Sheets">
+          Refresh
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <!-- VIEW 1: OVERVIEW -->
+      <section id="view-overview" class="view active" aria-label="Overview">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Monthly Accreditation</h2>
+            <button id="openAddMonthBtn" class="btn btn-secondary btn-sm" type="button">+ Add Month</button>
+          </div>
+          <div id="latestMonthContainer"></div>
+        </div>
+
+        <div class="card-header" style="margin-bottom: -6px;">
+          <h2 class="card-title">Balances by Friend</h2>
+          <span id="totalPendingLabel" class="muted tabular"></span>
+        </div>
+        <div id="friendsList" class="friends-list"></div>
+      </section>
+
+      <!-- VIEW 2: MATRIX -->
+      <section id="view-matrix" class="view" aria-label="Monthly Grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Monthly Grid</h2>
+              <div class="muted">Tap a cell to toggle paid, or tap a month to edit.</div>
+            </div>
+            <button id="matrixAddMonthBtn" class="btn btn-secondary btn-sm" type="button">+ Month</button>
+          </div>
+          <div id="matrixContainer" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: HISTORY & SETTINGS -->
+      <section id="view-settings" class="view" aria-label="History and Settings">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Recent Payments</h2>
+            <span class="muted">Tap Copy to re-paste</span>
+          </div>
+          <div id="historyList" class="history-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Cloud Sync (Google Sheets)</h2>
+            <span id="lastSyncLabel" class="muted"></span>
+          </div>
+          <form id="cloudForm">
+            <div class="field">
+              <label for="apiUrlInput">Apps Script Web App URL</label>
+              <input id="apiUrlInput" class="input" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div class="field">
+              <label for="apiTokenInput">API Token (from Settings tab in Sheet)</label>
+              <input id="apiTokenInput" class="input" type="password" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+            </div>
+            <div class="row-actions">
+              <button class="btn btn-primary btn-full" type="submit">Connect &amp; Sync</button>
+              <button id="disconnectCloudBtn" class="btn btn-secondary" type="button">Local Only</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Group &amp; Split Settings</h2>
+          </div>
+          <form id="settingsForm">
+            <div class="field">
+              <label for="splitDivisorInput">Split Divisor (total divided by)</label>
+              <input id="splitDivisorInput" class="input tabular" type="number" min="1" max="20" inputmode="numeric" />
+            </div>
+            <div class="field">
+              <label>Tracked Friends (shown under "Deben:")</label>
+              <div id="membersEditor"></div>
+              <button id="addMemberFieldBtn" class="btn btn-secondary btn-sm" type="button" style="align-self: flex-start;">+ Add Friend</button>
+            </div>
+            <button class="btn btn-primary btn-full" type="submit">Save Settings</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Backup</h2>
+          </div>
+          <div class="row-actions">
+            <button id="exportJsonBtn" class="btn btn-secondary btn-full" type="button">Export JSON</button>
+            <button id="importJsonBtn" class="btn btn-secondary btn-full" type="button">Import JSON</button>
+            <input id="importFileInput" type="file" accept="application/json" style="display:none;" />
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Bottom Tab Bar -->
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <div class="bottom-nav-inner">
+      <button class="nav-btn active" data-view="overview" type="button">
+        <span class="nav-icon" aria-hidden="true">&#9673;</span>
+        <span>Overview</span>
+      </button>
+      <button class="nav-btn" data-view="matrix" type="button">
+        <span class="nav-icon" aria-hidden="true">&#9638;</span>
+        <span>Grid</span>
+      </button>
+      <button class="nav-btn" data-view="settings" type="button">
+        <span class="nav-icon" aria-hidden="true">&#9881;</span>
+        <span>Settings</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- PAYMENT BOTTOM SHEET -->
+  <div id="paymentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="paymentSheetTitle">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="paymentSheetTitle" class="sheet-title">Record Payment</h3>
+        <button class="btn btn-secondary btn-sm" data-close-modal="paymentModal" type="button">Close</button>
+      </div>
+
+      <div class="segmented" role="tablist">
+        <button id="tabByMonth" class="seg-btn active" type="button">By Month</button>
+        <button id="tabByAmount" class="seg-btn" type="button">By Amount ($)</button>
+      </div>
+
+      <div id="paymentByMonthPane">
+        <div id="unpaidMonthsList" class="check-list"></div>
+      </div>
+
+      <div id="paymentByAmountPane" style="display:none;">
+        <div class="field">
+          <label for="paymentAmountInput">Amount Paid (ARS) — max owed: <span id="maxOwedSpan" class="tabular"></span></label>
+          <input id="paymentAmountInput" class="input tabular" type="number" min="1" step="1" inputmode="numeric" placeholder="e.g. 2200" />
+        </div>
+        <div id="quickAmountChips" class="quick-chips"></div>
+      </div>
+
+      <div id="paymentError" class="error-text" style="display:none;"></div>
+
+      <div id="paymentPreviewWrap" style="display:none;">
+        <div class="muted" style="margin-bottom: 6px;">WhatsApp message preview:</div>
+        <div id="paymentPreviewBox" class="wa-box"></div>
+      </div>
+
+      <button id="confirmPaymentBtn" class="btn btn-primary btn-full" type="button" disabled>
+        Save &amp; Copy WhatsApp Message
+      </button>
+    </div>
+  </div>
+
+  <!-- ADD / EDIT MONTH BOTTOM SHEET -->
+  <div id="monthModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="monthSheetTitle">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="monthSheetTitle" class="sheet-title">Add Month</h3>
+        <button class="btn btn-secondary btn-sm" data-close-modal="monthModal" type="button">Close</button>
+      </div>
+
+      <form id="monthForm">
+        <div class="field">
+          <label for="monthKeyInput">Billing Month</label>
+          <input id="monthKeyInput" class="input" type="month" required />
+        </div>
+        <div class="field">
+          <label for="monthTotalInput">Total Charged by Spotify (ARS)</label>
+          <input id="monthTotalInput" class="input tabular" type="number" min="1" step="1" inputmode="numeric" placeholder="e.g. 11000" required />
+        </div>
+        <div id="monthShareHint" class="muted" style="margin-bottom: 14px;"></div>
+
+        <div class="row-actions">
+          <button id="saveMonthBtn" class="btn btn-primary btn-full" type="submit">Save &amp; Copy Message</button>
+        </div>
+        <div id="monthEditActions" class="row-actions" style="margin-top: 10px; display:none;">
+          <button id="copyMonthMsgBtn" class="btn btn-secondary btn-full" type="button">Copy Message</button>
+          <button id="deleteMonthBtn" class="btn btn-danger" type="button">Delete</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./core.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
